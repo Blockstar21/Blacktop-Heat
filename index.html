@@ -1476,7 +1476,7 @@ function frame(now){
 document.fonts?.ready?.then(()=>{if(M&&R3)build3DMatch()});
 // share the game link: native share sheet on phones, copy to clipboard elsewhere
 // the game runs in a sandboxed frame, so share the game's own claude.ai link (the system share sheet is blocked here)
-const GAME_URL='https://claude.ai/artifact/YPU5za7B6qhMKu54ym6hDP';
+const GAME_URL='https://blacktop-heat-production.up.railway.app/';
 const onWeb=/^https?:$/.test(location.protocol)&&!/claude|claudeusercontent|localhost/.test(location.hostname);
 const SHARE_URL=onWeb?location.origin+'/':GAME_URL;
 if(onWeb)document.getElementById('bShare').textContent='Share game link';
