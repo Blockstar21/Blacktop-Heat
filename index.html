@@ -163,10 +163,11 @@ body.pseudo #bExit{display:block}
    <p>Pair any Bluetooth or USB controller (Xbox, PlayStation, Switch Pro and most others), then press a button on it. The first controller is Player 1, the second is Player 2.</p>
    <div class="keys">
     <kbd>Left stick / D-pad</kbd><span>Move</span>
-    <kbd>A / Cross</kbd><span>Shoot (hold and let go), or jump on defense</span>
-    <kbd>B / Circle</kbd><span>Jump</span>
+    <kbd>A / Cross</kbd><span>Pass, or switch player on defense</span>
+    <kbd>B / Circle</kbd><span>Shoot (hold and let go) or dunk</span>
     <kbd>X / Square</kbd><span>Trick, or steal on defense</span>
-    <kbd>Y / Triangle</kbd><span>Pass, or switch player on defense</span>
+    <kbd>Y / Triangle</kbd><span>Jump to rebound or block</span>
+    <kbd>Right stick</kbd><span>Trick stick: flick left or right to cross over (back and forth for a double cross), down for between the legs, up for a hesitation (with turbo, a step-back), hold down and to a side for behind the back, half circle to spin, full circle for around the world. On defense, flick to swipe for a steal.</span>
     <kbd>RB / RT</kbd><span>Turbo</span>
     <kbd>LB / LT</kbd><span>Light the Heat</span>
     <kbd>Start</kbd><span>Pause</span>
@@ -294,7 +295,25 @@ const LAYOUTS={
  p2:{up:['ArrowUp'],down:['ArrowDown'],left:['ArrowLeft'],right:['ArrowRight'],shoot:['Period'],pass:['Comma'],trick:['Slash'],turbo:['ShiftRight'],heat:['Quote'],jump:['Enter']}
 };
 const ACTS=['shoot','pass','trick','turbo','heat','jump'];
-const PADMAP={shoot:[0],jump:[1],trick:[2],pass:[3],turbo:[5,7],heat:[4,6]};
+const PADMAP={pass:[0],shoot:[1],trick:[2],jump:[3],turbo:[5,7],heat:[4,6]};
+/* right-stick trick stick: flicks, half circles, full circles and holds each read as a different move */
+const RS=[{},{}];
+function readTrickStick(pad,s,turbo){
+ const st=RS[s],x=pad.axes[2]||0,y=pad.axes[3]||0,m=Math.hypot(x,y),now=performance.now()/1000;
+ if(m>.6){const a=Math.atan2(y,x);
+  if(!st.on){Object.assign(st,{on:true,t0:now,a0:a,last:a,rot:0,fx:x,fy:y,max:m})}
+  else{let d=a-st.last;d=((d+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI;st.rot+=d;st.last=a;st.max=Math.max(st.max,m)}
+  return null}
+ if(!st.on||m>.3)return null;
+ st.on=false;const dur=now-st.t0,r=st.rot,ax=Math.abs(st.fx),ay=Math.abs(st.fy);
+ if(Math.abs(r)>5.2)return{kind:'AROUND THE WORLD',side:r>0?1:-1};
+ if(Math.abs(r)>2.6)return{kind:'SPIN MOVE',side:r>0?1:-1};
+ const diag=ax>.35&&ay>.35;
+ if(diag&&st.fy>0&&dur>.22)return{kind:'BEHIND THE BACK',side:st.fx>0?1:-1};
+ if(ay>ax){if(st.fy<0)return turbo?{kind:'STEP BACK',side:1}:{kind:'HESI',side:1};return{kind:'BETWEEN THE LEGS',side:(st.lastSide||1)*-1}}
+ const side=st.fx>0?1:-1;const dbl=st.lastFlick&&now-st.lastFlick<.5&&st.lastSide===-side;st.lastFlick=now;st.lastSide=side;
+ return{kind:dbl?'DOUBLE CROSS':'CROSSOVER',side};
+}
 const GAMEKEYS=[...new Set(Object.values(LAYOUTS).flatMap(L=>Object.values(L).flat()))];
 const EMPTY={dir:{x:0,y:0},down:{},pressed:{},released:{}};
 function setKey(code,down){if(down&&!keys[code])pressed[code]=1;if(!down&&keys[code])released[code]=1;keys[code]=down}
@@ -328,6 +347,7 @@ function readInputs(){
    if(pb(pad,15))x+=1;if(pb(pad,14))x-=1;if(pb(pad,13))y+=1;if(pb(pad,12))y-=1;
    const prev=padPrev[s];
    for(const a of ACTS){const d=PADMAP[a].some(i=>pb(pad,i));if(d)I.down[a]=true;if(d&&!prev[a])I.pressed[a]=true;if(!d&&prev[a])I.released[a]=true;prev[a]=d}
+   if(G.screen==='game')I.stick=readTrickStick(pad,s,I.down.turbo);
   }
   const m=Math.hypot(x,y);I.dir=m>0?{x:x/Math.max(1,m),y:y/Math.max(1,m)}:{x:0,y:0};
   out.push(I);
@@ -385,6 +405,17 @@ addEventListener('resize',()=>{touchSync.homed=0});
 const G={screen:'title',paused:false,set:{mine:0,opp:1,court:0,diff:1,mode:'solo',style:'street'}};
 let M=null;
 function mkPlayer(def,team,i){return{def,team,i,st:def.st,x:450,y:400,z:0,vx:0,vy:0,vz:0,act:null,stun:0,turbo:100,cd:0,phase:rnd(0,6),want:{x:0,y:0,t:false},ai:{t:0,spot:SPOTS[0],st:0,jump:-1,drive:null},face:1}}
+/* adaptive CPU: reads the score margin and your form, plus a skill rating kept between games */
+let SKILL=0;try{SKILL=+localStorage.getItem('bh_skill')||0}catch(e){}
+function adaptAI(){
+ if(!M||!M.humans.length||new Set(M.humans).size>1){if(M)M.adapt=0;return}
+ const ht=M.humans[0],margin=M.score[ht]-M.score[1-ht],f=M.form||0;
+ const a=clamp(margin/9+f*.12+SKILL*.45,-1,1);M.adapt=a;
+ const base=DIFFS[M.di],up=DIFFS[Math.min(2,M.di+1)],dn=DIFFS[Math.max(0,M.di-1)];
+ const tgt=a>=0?(M.di===2?{err:.03,steal:.9,react:.06,shoot:1.25}:up):dn,w=Math.abs(a)*.75,o={};
+ for(const k of['err','steal','react','shoot'])o[k]=base[k]+(tgt[k]-base[k])*w;
+ M.diff=Object.assign({},base,o);
+}
 function newMatch(a,b,court,diff,mode,style){
  const humans=mode==='solo'?[0]:mode==='vs'?[0,1]:mode==='coop'?[0,0]:[];
  M={crews:[CREWS[a],CREWS[b]],court:COURTS[court],ci:court,diff:DIFFS[diff],di:diff,mode,style:style||'sim',humans,ctrls:humans.map(()=>null),cams:humans.map(()=>({x:480,y:380})),players:[],
@@ -393,6 +424,7 @@ function newMatch(a,b,court,diff,mode,style){
   stats:{dunks:[0,0],tricks:[0,0],steals:[0,0],blocks:[0,0],threes:[0,0],ankles:[0,0]}};
  for(let t=0;t<2;t++)for(let i=0;i<3;i++)M.players.push(mkPlayer(M.crews[t].players[i],t,i));
  AU.root=M.court.root;
+ M.form=0;adaptAI();
  setupCheck(Math.random()<.5?0:1);build3DMatch();
 }
 const teamOf=t=>M.players.filter(p=>p.team===t);
@@ -454,7 +486,10 @@ function scoreBucket(team,pts,kind,p){
  callout(t1,`${p.def.nick} +${pts}`,M.crews[team].col);
  if(big){M.shake=12;M.rimT=.6;if(!SIM())M.crowdJump=2.4;burst(HX,HY,RIMZ,28,['#fff','#ffd23f',M.crews[team].col],260)}else burst(HX,HY,RIMZ-20,10,['#fff',M.crews[team].col],120);
  M.phase='scored';M.phaseT=big?1.9:1.6;M.next=1-team;
- if(M.score[team]>=21){M.winner=team;M.phaseT=2.6;callout('GAME',M.crews[team].name+' take it '+M.score[team]+'-'+M.score[1-team],M.crews[team].col)}
+ if(M.humans.length&&new Set(M.humans).size===1){const ht=M.humans[0];M.form=clamp((M.form||0)*.7+(team===ht?1:-1),-3,3)}
+ adaptAI();
+ if(M.score[team]>=21){M.winner=team;
+  if(M.humans.length&&new Set(M.humans).size===1){const ht=M.humans[0],mg=(M.score[ht]-M.score[1-ht])/21;SKILL=clamp(SKILL*.8+mg*.9,-1,1);try{localStorage.setItem('bh_skill',SKILL.toFixed(3))}catch(e){}}M.phaseT=2.6;callout('GAME',M.crews[team].name+' take it '+M.score[team]+'-'+M.score[1-team],M.crews[team].col)}
 }
 
 /* ================= actions ================= */
@@ -465,14 +500,22 @@ function startDunk(p,alley){
  p.act={type:'dunk',t:0,fx:p.x,fy:p.y,fz:p.z,alley:!!alley,chk:false,done:false,kind:SIM()?'':DUNKS[Math.floor(Math.random()*DUNKS.length)],D:SIM()?.5:.88};p.vx=p.vy=0;
  for(const q of M.players)if(q.team!==p.team&&dist(q,p)<130&&!M.ctrls.includes(q))q.ai.jump=M.diff.react*(isHumanTeam(q.team)?1.3:1)+rnd(0,.12);
 }
-function startTrick(p){
- const kind=TRICKS[Math.floor(Math.random()*TRICKS.length)],side=Math.random()<.5?-1:1;
+const TRICK_DUR={'AROUND THE WORLD':.62,'SPIN MOVE':.42,'HESI':.34,'STEP BACK':.36,'BETWEEN THE LEGS':.32,'BEHIND THE BACK':.36,'DOUBLE CROSS':.3,'CROSSOVER':.3};
+function startTrick(p,kind,side){
+ kind=kind||TRICKS[Math.floor(Math.random()*TRICKS.length)];side=side||(Math.random()<.5?-1:1);
  const chain=!SIM()&&M.time-(p.trickEnd||-9)<.4?(p.chain||0)+1:0;p.chain=chain;
- p.act={type:'trick',t:0,dur:SIM()?.42:.36,kind,side,chain};const t=p.team;
+ p.act={type:'trick',t:0,dur:(TRICK_DUR[kind]||.36)*(SIM()?1.15:1),kind,side,chain};const t=p.team;
  M.combo[t]=Math.min(M.combo[t]+1,9);M.pool[t]+=5*M.combo[t]+chain*12;M.stats.tricks[t]++;
  if(!SIM()){ftext(p,kind+(chain?'  CHAIN x'+(chain+1):M.combo[t]>1?'  x'+M.combo[t]:''),chain>1?'#ff7a2a':'#ffd23f');if(chain>=2){M.crowdJump=Math.max(M.crowdJump,.8);heatAdd(t,4*chain)}}sfx('trick');
- const dx=HX-p.x,dy=HY-p.y,l=Math.hypot(dx,dy)||1;const bs=SIM()?190:330;p.vx=(-dy/l)*side*bs+dx/l*90;p.vy=(dx/l)*side*bs*.6+dy/l*90;
+ const dx=HX-p.x,dy=HY-p.y,l=Math.hypot(dx,dy)||1,ux=dx/l,uy=dy/l,k=SIM()?.6:1;
+ // each move has its own footwork: lateral bursts, a dead stop, a step away, or staying put while the ball circles
+ const lat=({'CROSSOVER':330,'DOUBLE CROSS':360,'BEHIND THE BACK':300,'BETWEEN THE LEGS':170,'SPIN MOVE':300}[kind]??330)*k,fw=({'SPIN MOVE':160,'BETWEEN THE LEGS':40}[kind]??90)*k;
+ if(kind==='HESI'){p.vx*=.15;p.vy*=.15;p.act.burst=1}
+ else if(kind==='STEP BACK'){p.vx=-ux*280*k;p.vy=-uy*280*k}
+ else if(kind==='AROUND THE WORLD'){p.vx*=.2;p.vy*=.2;M.pool[t]+=20}
+ else{p.vx=-uy*side*lat+ux*fw;p.vy=ux*side*lat*.6+uy*fw}
 }
+const TRICK_ANKLE={'HESI':1.35,'SPIN MOVE':1.2,'STEP BACK':1.1,'DOUBLE CROSS':1.25,'AROUND THE WORLD':.5};
 function jump(p){if(p.z>0||p.act)return;p.act={type:'jump',t:0};p.vz=140}
 function release(p,timing){
  const B=M.ball;if(B.owner!==p)return;p.act.released=true;
@@ -520,19 +563,20 @@ function humanControl(p,dt,I,slot){
  if(dir.x)p.face=dir.x>0?1:-1;
  if(I.pressed.heat)lightHeat(p.team);
  if(B.owner===p){
-  if(p.act&&p.act.type==='shoot'){if(!p.act.released&&(I.released.shoot||I.released.jump))release(p,1-Math.abs(shotT(p.act)-APEX)/.2);return}
+  if(p.act&&p.act.type==='shoot'){if(!p.act.released&&I.released.shoot)release(p,1-Math.abs(shotT(p.act)-APEX)/.2);return}
   if(p.act&&p.act.type==='dunk')return;
-  if((I.pressed.shoot||I.pressed.jump)&&p.z<=0){
+  if(I.pressed.shoot&&p.z<=0){
    const d=dist(p,hoop),toward=((HX-p.x)*dir.x+(HY-p.y)*dir.y)>0;
    const cd=!SIM()||p.st.dnk>=7||M.heatOn[p.team];
    if(cd&&(SIM()?(d<62||(d<92&&(toward||turbo))):(d<(M.heatOn[p.team]?110:75)||(d<(M.heatOn[p.team]?175:115)&&(toward||turbo)))))startDunk(p);else startShot(p);
    return}
   if(I.pressed.pass){const tg=bestPassTarget(p,dir);if(tg)passBall(p,tg,turbo&&dist(tg,hoop)<180);return}
   if(I.pressed.trick&&!p.act)startTrick(p);
+  else if(I.stick&&!p.act)startTrick(p,I.stick.kind,I.stick.side);
  }else{
   const mine=B.owner&&B.owner.team===p.team;
   if(I.pressed.jump||(!mine&&I.pressed.shoot))jump(p);
-  if(I.pressed.trick&&!mine&&p.cd<=0&&!p.act)attemptSteal(p);
+  if((I.pressed.trick||I.stick)&&!mine&&p.cd<=0&&!p.act)attemptSteal(p);
   if(I.pressed.pass){
    if(mine){ftext(p,'HERE!','#fff')}
    else if(B.mode!=='pass'){const tgt=B.owner||B;const c=teamOf(p.team).filter(q=>!M.ctrls.includes(q)).sort((a,b)=>dist(a,tgt)-dist(b,tgt))[0];if(c)M.ctrls[slot]=c}
@@ -622,8 +666,8 @@ function stepPlayer(p,dt){
     scoreBucket(p.team,1,a.alley?'alley':'dunk',p)}
    if(tt>=D+(SIM()?.12:.3)){p.act={type:'fall',t:0};p.vz=-40}
    return}
-  if(a.type==='trick'&&a.t>=a.dur){p.act=null;p.trickEnd=M.time;
-   const q=nearestOpp(p);if(q&&dist(q,p)<58&&q.stun<=0&&Math.random()<(SIM()?.03+p.st.hnd*.008-q.st.def*.004:(.1+p.st.hnd*.025-q.st.def*.012)*(1+.35*(a.chain||0)))){if(!SIM()){M.crowdJump=1.2;callout('SHOOK HIM',p.def.nick+' broke '+q.def.nick,'#ff7a2a');M.shake=5}q.stun=1.2;M.stats.ankles[p.team]++;ftext(q,'ANKLES BROKEN','#ff7a2a');M.pool[p.team]+=18;sfx('trick')}}
+  if(a.type==='trick'&&a.t>=a.dur){p.act=null;p.trickEnd=M.time;if(a.burst){const dx=HX-p.x,dy=HY-p.y,l=Math.hypot(dx,dy)||1,b=SIM()?220:320;p.vx=dx/l*b;p.vy=dy/l*b}
+   const q=nearestOpp(p);if(q&&dist(q,p)<58&&q.stun<=0&&Math.random()<(SIM()?.03+p.st.hnd*.008-q.st.def*.004:(.1+p.st.hnd*.025-q.st.def*.012)*(1+.35*(a.chain||0))*(TRICK_ANKLE[a.kind]||1))){if(!SIM()){M.crowdJump=1.2;callout('SHOOK HIM',p.def.nick+' broke '+q.def.nick,'#ff7a2a');M.shake=5}q.stun=1.2;M.stats.ankles[p.team]++;ftext(q,'ANKLES BROKEN','#ff7a2a');M.pool[p.team]+=18;sfx('trick')}}
   else if(a.type==='reach'&&a.t>.3)p.act=null;
  }
  const grounded=p.z<=0&&p.vz<=0;
@@ -662,6 +706,8 @@ function stepBall(dt){
  if(B.mode==='held'){const o=B.owner,a=o.act;
   if(a&&a.type==='shoot'){B.x=o.x;B.y=o.y;B.z=o.z+74}
   else if(a&&a.type==='dunk'){B.x=o.x;B.y=o.y+2;B.z=o.z+84}
+  else if(a&&a.type==='trick'&&a.kind==='AROUND THE WORLD'){const u=a.t/a.dur*Math.PI*2*a.side;B.x=o.x+Math.cos(u)*16;B.y=o.y+Math.sin(u)*10;B.z=44}
+  else if(a&&a.type==='trick'&&a.kind==='HESI'){B.x=o.x+11*o.face;B.y=o.y+5;B.z=4+Math.abs(Math.sin(a.t*14))*30}
   else if(a&&a.type==='trick'){const u=a.t/a.dur;B.x=o.x+Math.cos(u*Math.PI*2)*12*a.side;B.y=o.y+5;B.z=10+Math.abs(Math.sin(u*Math.PI*2))*22}
   else{const prev=B.z;B.x=o.x+11*o.face;B.y=o.y+5;B.z=4+Math.abs(Math.sin(o.dphase||0))*(SIM()?26:30);if(prev>10&&B.z<=10&&o===M.ctrls[0])sfx('bounce')}
   if(M.clear[o.team]&&dist(o,hoop)>ARC+6){M.clear[o.team]=false;ftext(o,'CLEARED','#9fd9d1')}
@@ -1199,7 +1245,7 @@ function pose3D(p,c,dt){
  const dunkPlant=a&&a.type==='dunk'&&p.z<2&&a.t<.12?1:0;
  // ball hand: dribble with the hand away from the nearest defender, crossing over when it changes
  if(c.hand===undefined)c.hand=c.dom;
- let opp=null;if(hasBall){opp=nearestOpp(p);let want=c.hand;if(opp&&dist(opp,p)<90){const ox=(opp.x-p.x)*cy-(opp.y-p.y)*sy;want=ox>0?-1:1}else if(!(a&&a.type==='trick'))want=c.dom;if(a&&a.type==='trick')want=-Math.sign(Math.cos(a.t/a.dur*Math.PI))*a.side||c.hand;c.handT=want}
+ let opp=null;if(hasBall){opp=nearestOpp(p);let want=c.hand;if(opp&&dist(opp,p)<90){const ox=(opp.x-p.x)*cy-(opp.y-p.y)*sy;want=ox>0?-1:1}else if(!(a&&a.type==='trick'))want=c.dom;if(a&&a.type==='trick'){if(a.kind==='HESI'||a.kind==='STEP BACK')want=c.hand;else if(a.kind==='AROUND THE WORLD')want=Math.cos(a.t/a.dur*Math.PI*2*a.side)>0?1:-1;else want=-Math.sign(Math.cos(a.t/a.dur*Math.PI))*a.side||c.hand}c.handT=want}
  c.handS=c.handS??c.hand;c.handS+=((c.handT??c.dom)-c.handS)*Math.min(1,dt*(a&&a.type==='trick'?14:7));c.hand=Math.sign(c.handS)||c.dom;
  const close=opp?clamp(1-(dist(opp,p)-40)/60,0,1):0;
  // hips: bob twice per stride, crouch for stance, gathers and landings
@@ -1277,7 +1323,8 @@ function ballHand(p,c){
  if(a&&a.type==='shoot'){if(a.lay&&a.launched){lx=1.1*c.dom;lz=1.3}else if(!a.launched){lx=.4*c.dom;lz=1.5}else{lx=.35*c.dom;lz=.7}}
  else if(a&&a.type==='jump'){lx=.25;lz=.9}
  else if(a&&a.type==='dunk'){lx=.3*c.dom;lz=.9}
- else if(a&&a.type==='trick'){lx=2*(c.handS??1);lz=1.8}
+ else if(a&&a.type==='trick'&&a.kind==='AROUND THE WORLD'){const u=a.t/a.dur*Math.PI*2*a.side;lx=Math.cos(u)*2.2;lz=Math.sin(u)*2.2;return new T.Vector3(W3(p.x,p.y,0).x+Math.cos(yaw)*lx+Math.sin(yaw)*lz,5.4,W3(p.x,p.y,0).z-Math.sin(yaw)*lx+Math.cos(yaw)*lz)}
+ else if(a&&a.type==='trick'){lx=2*(c.handS??1);lz=a.kind==='BETWEEN THE LEGS'?.4:a.kind==='BEHIND THE BACK'?-.9:1.8}
  const base=W3(p.x,p.y,0);let ly=Math.max(.72,B.z*VS);
  if(a&&a.type==='trick')ly=Math.max(.72,B.z*VS*.6);
  return new T.Vector3(base.x+Math.cos(yaw)*lx+Math.sin(yaw)*lz,ly,base.z-Math.sin(yaw)*lx+Math.cos(yaw)*lz);
@@ -1485,7 +1532,7 @@ document.getElementById('bShare').addEventListener('click',async()=>{
  if(onWeb&&navigator.share){try{await navigator.share({title:'Blacktop Heat',text:'Run it back on the blacktop. 3-on-3 streetball, first to 21.',url:SHARE_URL});return}catch(e){if(e&&e.name==='AbortError')return}}
  try{await navigator.clipboard.writeText(SHARE_URL);note.textContent='Link copied. Paste it in a text to share.'}catch(e){note.textContent=SHARE_URL}
 });
-window.__bh={G,get M(){return M},update:dt=>update(dt),render:()=>render(),R3:()=>R3,startDunk,newMatch,startGame};
+window.__bh={G,get M(){return M},update:dt=>update(dt),render:()=>render(),R3:()=>R3,startDunk,readTrickStick,adapt:()=>M.adapt,diff:()=>M.diff,newMatch,startGame};
 function start(data){
  if(!init3D()){$('title').querySelector('p').textContent='This game needs WebGL and a 3D engine that could not load here. Try a current Chrome, Safari or Edge, or reload the page.'}
  if(data&&data.set)Object.assign(G.set,data.set);
