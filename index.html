@@ -185,7 +185,7 @@ body.pseudo #bExit{display:block}
    <h2>House rules</h2>
    <ul>
     <li>Buckets inside the arc are worth 1, from beyond the arc 2. First crew to 21 wins.</li>
-    <li>After a steal or defensive rebound, take it back past the arc before you score, or the bucket is waved off.</li>
+    <li>Half-court rules: after a steal, a turnover or any shot off the rim (even your own offensive board), take it back past the arc before you score, or the bucket is waved off.</li>
     <li>14 second shot clock. The fence keeps the ball in play.</li>
     <li>Tricks stack a combo of style points. Score to cash them into your Heat meter. Miss or lose the ball and they're gone.</li>
     <li>Street style only: tricks fill a Heat meter. With Heat lit, your crew is faster and the next bucket counts double. Sim style plays it straight, with realistic shooting, layups and dunks only for the bigs.</li>
@@ -446,7 +446,7 @@ function setupCheck(team){
  def.forEach(p=>{const m=off.find(q=>q.i===p.i);const dx=HX-m.x,dy=HY-m.y,l=Math.hypot(dx,dy);Object.assign(p,{x:m.x+dx/l*40,y:m.y+dy/l*40,z:0,vx:0,vy:0,vz:0,act:null,stun:0})});
  const h=off.find(p=>p.i===hi);
  Object.assign(B,{owner:h,mode:'held',z:20,x:h.x,y:h.y});
- M.poss=team;M.clock=14;M.clear=[false,false];M.phase='check';M.phaseT=1.1;M.pool=[0,0];M.combo=[0,0];
+ M.poss=team;M.clock=14;M.clear=[false,false];M.rimHit=false;M.phase='check';M.phaseT=1.1;M.pool=[0,0];M.combo=[0,0];
  reassign(team,h);reassign(1-team,h);
  callout('CHECK',M.crews[team].name+' ball',M.crews[team].col);
 }
@@ -456,7 +456,8 @@ function burst(x,y,z,n,cols,spd){if(SIM())return;for(let i=0;i<n;i++){const a=rn
 function takePossession(p,how){
  const B=M.ball,prev=M.poss;B.owner=p;B.mode='held';B.passTo=null;
  if(p.team!==prev){M.poss=p.team;M.clock=14;M.clear[p.team]=true;M.clear[1-p.team]=false;M.pool[1-p.team]=0;M.combo[1-p.team]=0}
- else if(how==='rebound'){M.clock=Math.max(M.clock,9)}
+ else if(how==='rebound'){M.clock=Math.max(M.clock,9);if(M.rimHit){M.clear[p.team]=true;ftext(p,'TAKE IT BACK','#ffd23f')}}
+ M.rimHit=false;
  reassign(p.team,p);reassign(1-p.team,p);
 }
 function goLoose(){
@@ -717,7 +718,7 @@ function stepBall(dt){
   if(u>=1){
    if(B.make){sfx('swish');M.netT=.5;Object.assign(B,{mode:'drop',vz:-60,x:HX,y:HY,z:RIMZ-6});
     if(B.pts>=2)M.stats.threes[B.team]++;scoreBucket(B.team,B.pts,'shot',B.shooter)}
-   else{sfx('clank');M.rimT=.25;const a=rnd(.3,2.84);Object.assign(B,{mode:'loose',x:HX+Math.cos(a)*16,y:HY+Math.sin(a)*12,z:RIMZ+4,vx:Math.cos(a)*rnd(90,230),vy:Math.abs(Math.sin(a))*rnd(120,260),vz:rnd(80,170)});
+   else{sfx('clank');M.rimT=.25;M.rimHit=true;const a=rnd(.3,2.84);Object.assign(B,{mode:'loose',x:HX+Math.cos(a)*16,y:HY+Math.sin(a)*12,z:RIMZ+4,vx:Math.cos(a)*rnd(90,230),vy:Math.abs(Math.sin(a))*rnd(120,260),vz:rnd(80,170)});
     M.pool[B.team]=0;M.combo[B.team]=0;goLoose()}}
   return}
  if(B.mode==='pass'){B.t+=dt;const u=Math.min(1,B.t/B.dur),T=B.to;
