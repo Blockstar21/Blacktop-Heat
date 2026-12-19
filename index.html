@@ -1411,7 +1411,7 @@ function drawLabels(){
 }
 function drawCallout(){
  ctx.textAlign='center';ctx.textBaseline='middle';
- if(SIM()){const C=M.call;if(!C||C.t>2.4)return;const a=C.t<.25?C.t/.25:C.t>2?(2.4-C.t)/.4:1;ctx.globalAlpha=a;const y=VH-112+(1-a)*10;
+ {const C=M.call;if(!C||C.t>2.4||C.text==='CHECK')return;const a=C.t<.25?C.t/.25:C.t>2?(2.4-C.t)/.4:1;ctx.globalAlpha=a;const y=SIM()?VH-112+(1-a)*10:70-(1-a)*8;
   ctx.font='800 22px "Barlow Semi Condensed",sans-serif';const w1=ctx.measureText(C.text).width;ctx.font='600 17px "Barlow Semi Condensed",sans-serif';const w2=C.sub?ctx.measureText(C.sub).width:0;const W=w1+w2+(C.sub?50:30);
   ctx.fillStyle=C.col;ctx.fillRect(480-W/2,y,6,36);ctx.fillStyle='rgba(12,14,18,.9)';ctx.fillRect(480-W/2+6,y,W-6,36);ctx.textAlign='left';ctx.fillStyle='#fff';ctx.font='800 22px "Barlow Semi Condensed",sans-serif';ctx.fillText(C.text,480-W/2+18,y+19);
   if(C.sub){ctx.fillStyle='rgba(255,255,255,.75)';ctx.font='600 17px "Barlow Semi Condensed",sans-serif';ctx.fillText(C.sub,480-W/2+30+w1,y+19)}ctx.globalAlpha=1;return}
